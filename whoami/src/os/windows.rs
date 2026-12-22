@@ -321,7 +321,7 @@ impl Target for Os {
 
     fn distro(self) -> Result<String> {
         // Due to MingW Limitations, we must dynamically load ntdll.dll
-        extern "system" {
+        unsafe extern "system" {
             fn LoadLibraryExW(
                 filename: *const u16,
                 hfile: *mut c_void,
