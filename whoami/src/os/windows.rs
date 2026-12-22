@@ -83,7 +83,7 @@ const ERR_INSUFFICIENT_BUFFER: i32 = 0x7A;
 const ERR_NONE_MAPPED: i32 = 0x534;
 
 #[link(name = "secur32")]
-extern "system" {
+unsafe extern "system" {
     fn GetUserNameExW(
         a: ExtendedNameFormat,
         b: *mut c_char,
@@ -92,12 +92,12 @@ extern "system" {
 }
 
 #[link(name = "advapi32")]
-extern "system" {
+unsafe extern "system" {
     fn GetUserNameW(a: *mut c_char, b: *mut c_ulong) -> c_int;
 }
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn GetUserPreferredUILanguages(
         dw_flags: c_ulong,
         pul_num_languages: *mut c_ulong,
