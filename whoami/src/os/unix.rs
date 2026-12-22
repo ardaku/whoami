@@ -9,9 +9,9 @@ use std::{
 };
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Error, LanguagePreferences, Platform,
     Result,
+    os::{Os, Target},
 };
 
 enum Name {

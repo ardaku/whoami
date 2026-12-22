@@ -1,128 +1,159 @@
-on: [push, pull_request]
-
-name: tests-legacy
-
+name: tests
+on:
+  push:
+    branches:
+      - 'v[0-9]+'
+      - 'v[0-9]+.[0-9]+'
+  pull_request:
+defaults:
+  run:
+    shell: bash
+    working-directory: .
 env:
   RUSTUP_AUTO_INSTALL: 0
-
+  cargo_hack_flags: >
+    --feature-powerset
+    --mutually-exclusive-features force-stub,std
+    --mutually-exclusive-features force-stub,wasi-wasite
+    --mutually-exclusive-features force-stub,wasm-web
+    --mutually-exclusive-features wasi-wasite,wasm-web
+    --exclude whoami_web
+  daku_cfg: "--cfg daku"
 jobs:
-  building-and-clippy-checks:
-    runs-on: ${{ matrix.os }}
+  web:
+    name: "Web"
+    runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [ubuntu-latest]
-        tc: [1.75.0, stable, beta, nightly]
-        cc:
-        - x86_64-unknown-linux-gnu
-        - x86_64-unknown-illumos
-        - x86_64-unknown-redox
-        - wasm32-unknown-unknown
-        - aarch64-linux-android
-        - i686-pc-windows-gnu
-        - i686-unknown-freebsd
-        - i686-unknown-linux-gnu
-        - wasm32-wasip1
-        - x86_64-apple-darwin
-        rf: [RUSTFLAGS=""]
-        include:
-        - os: ubuntu-latest
-          cc: wasm32-unknown-unknown
-          rf: RUSTFLAGS="--cfg daku"
-        - os: ubuntu-latest
-          tc: 1.75.0
-          cc: wasm32-wasi
-        - tc: nightly
-          up: cargo update
-        - os: macos-latest
-          tc: 1.75.0
-          cc: aarch64-apple-ios
-        - os: macos-latest
-          tc: stable
-          cc: aarch64-apple-ios
-        - os: macos-latest
-          tc: beta
-          cc: aarch64-apple-ios
-        - os: macos-latest
-          tc: nightly
-          cc: aarch64-apple-ios
-        exclude:
-        - tc: 1.75.0
-          cc: wasm32-wasip1
+        tc: ["1.85", "stable", "beta", "nightly"]
     steps:
-    - uses: taiki-e/checkout-action@v1
-    - run: rustup set profile minimal
-    - run: rustup default ${{ matrix.tc }}
-    - run: rustup component add clippy
-    - run: rustup target add ${{ matrix.cc }}
-    - if: ${{ matrix.up }}
-      run: ${{ matrix.up }}
-    - if: ${{ matrix.up }}
-      run: ${{ matrix.rf }} cargo clippy --target=${{ matrix.cc }} -p whoami -- -D warnings
-    - run: ${{ matrix.rf }} cargo build --target=${{ matrix.cc }} -p whoami
-  # can be merged with build-and-clippy in whoami 2.2
-  building-and-clippy-checks-no-std:
-    runs-on: ${{ matrix.os }}
+      - uses: taiki-e/checkout-action@v1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: web-${{ matrix.tc }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ matrix.tc }} \
+            --profile minimal \
+            -c clippy \
+            -t wasm32-unknown-unknown \
+            --no-self-update
+          rustup override set ${{ matrix.tc }}
+      - name: Build for Web
+        run: |
+          cargo hack build "--target=wasm32-unknown-unknown" -p whoami_web
+          cargo hack clippy "--target=wasm32-unknown-unknown" -p whoami_web -- \
+            -D warnings
+  daku:
+    name: "Daku"
+    runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [ubuntu-latest]
-        tc: [1.81.0, stable, beta, nightly]
-        cc:
-        - x86_64-unknown-linux-gnu
-        - x86_64-unknown-illumos
-        - x86_64-unknown-redox
-        - wasm32-unknown-unknown
-        - aarch64-linux-android
-        - i686-pc-windows-gnu
-        - i686-unknown-freebsd
-        - i686-unknown-linux-gnu
-        - wasm32-wasip1
-        - x86_64-apple-darwin
-        rf: [RUSTFLAGS=""]
-        include:
-        - os: ubuntu-latest
-          cc: wasm32-unknown-unknown
-          rf: RUSTFLAGS="--cfg daku"
-        - tc: nightly
-          up: cargo update
-        - os: macos-latest
-          tc: 1.81.0
-          cc: aarch64-apple-ios
-        - os: macos-latest
-          tc: stable
-          cc: aarch64-apple-ios
-        - os: macos-latest
-          tc: beta
-          cc: aarch64-apple-ios
-        - os: macos-latest
-          tc: nightly
-          cc: aarch64-apple-ios
+        tc: ["1.85", "stable", "beta", "nightly"]
     steps:
-    - uses: taiki-e/checkout-action@v1
-    - run: rustup set profile minimal
-    - run: rustup default ${{ matrix.tc }}
-    - run: rustup component add clippy
-    - run: rustup target add ${{ matrix.cc }}
-    - if: ${{ matrix.up }}
-      run: ${{ matrix.up }}
-    - if: ${{ matrix.up }}
-      run: ${{ matrix.rf }} cargo clippy --target=${{ matrix.cc }} --no-default-features -p whoami -- -D warnings
-    - run: ${{ matrix.rf }} cargo build --target=${{ matrix.cc }} --no-default-features -p whoami 
-  testing:
+      - uses: taiki-e/checkout-action@v1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: daku-${{ matrix.tc }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ matrix.tc }} \
+            --profile minimal \
+            -c clippy \
+            -t wasm32-unknown-unknown \
+            --no-self-update
+          rustup override set ${{ matrix.tc }}
+      - name: Build for Daku
+        run: |
+          RUSTFLAGS=$daku_cfg cargo hack build --workspace --all-targets \
+            "--target=wasm32-unknown-unknown" $cargo_hack_flags
+          RUSTFLAGS=$daku_cfg cargo hack clippy --workspace --all-targets \
+            "--target=wasm32-unknown-unknown" $cargo_hack_flags -- -D warnings
+  checks:
+    name: "Checks"
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        tc: [1.75.0, stable, beta, nightly]
+        tc: ["1.85", "stable", "beta", "nightly"]
         include:
+        - tc: stable
+        - tc: beta
         - tc: nightly
-          up: cargo update
+        - os: ubuntu-latest
+          cc: "-t \
+            aarch64-linux-android,\
+            i686-pc-windows-gnu,\
+            i686-unknown-linux-gnu,\
+            x86_64-unknown-illumos,\
+            i686-unknown-freebsd,\
+            x86_64-unknown-redox"
+        - os: macos-latest
+          cc: "-t \
+            aarch64-apple-ios,\
+            x86_64-apple-darwin"
+        - os: ubuntu-latest
+          cc: "-t \
+            wasm32-wasip1,\
+            wasm32-wasip2,\
+            wasm32-unknown-unknown"
     steps:
-    - uses: taiki-e/checkout-action@v1
-    - run: rustup set profile minimal
-    - run: rustup default ${{ matrix.tc }}
-    - run: rustup component add rustfmt
-    - if: ${{ matrix.up }}
-      run: ${{ matrix.up }}
-    - run: cargo fmt --check
-    - run: cargo doc -p whoami
-    - run: cargo test --all
+      - uses: taiki-e/checkout-action@v1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-${{ matrix.tc }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ matrix.tc }} \
+            --profile minimal \
+            -c clippy,rustfmt \
+            ${{ matrix.cc }} \
+            --no-self-update
+          rustup override set ${{ matrix.tc }}
+      - name: Check code formatting
+        run: cargo fmt --check
+      - name: Checking clippy for warnings
+        run: |
+          cargo hack build --workspace --all-targets $cargo_hack_flags
+          cargo hack clippy --workspace --all-targets $cargo_hack_flags -- \
+            -D warnings
+      - if: ${{ matrix.cc }}
+        name: Checking cross-compilation works
+        run: |
+          for target in $(echo ${{ matrix.cc }} | sed 's/-t //g' | sed 's/,/ /g')
+          do
+            cargo hack build --workspace "--target=$target" $cargo_hack_flags
+            cargo hack clippy --workspace "--target=$target" $cargo_hack_flags \
+              -- -D warnings
+          done
+      - name: Check doc generation succeeds
+        run: cargo doc --all-features --no-deps
+      - name: Running tests
+        run: cargo hack test --workspace $cargo_hack_flags

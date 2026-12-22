@@ -10,9 +10,9 @@ use core::str::FromStr;
 use web_sys::window;
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Error, Language, LanguagePreferences,
     OsString, Platform, Result,
+    os::{Os, Target},
 };
 
 // Get the user agent

@@ -6,9 +6,9 @@ use std::{borrow::Cow, fs, io, prelude::rust_2024::*};
 use libredox::{call, error};
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Error, LanguagePreferences, OsString,
     Platform, Result,
+    os::{Os, Target},
 };
 
 /// Row in the Redox /etc/passwd file
