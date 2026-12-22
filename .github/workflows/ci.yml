@@ -20,6 +20,79 @@ env:
     --exclude whoami_web
   daku_cfg: "--cfg daku"
 jobs:
+  macos:
+    name: "macOS"
+    runs-on: macos-latest
+    steps:
+      - uses: taiki-e/checkout-action@v1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - name: Install Latest Nightly Rust
+        run: |
+          rustup toolchain install nightly \
+            --profile minimal \
+            -c clippy,rustfmt \
+            -t aarch64-apple-ios,x86_64-apple-darwin \
+            --no-self-update
+          rustup override set ${{ matrix.tc }}
+      - name: Check nightly code formatting
+        run: cargo fmt --check
+      - name: Checking  nightly clippy for warnings
+        run: |
+          cargo hack build --workspace --all-targets $cargo_hack_flags
+          cargo hack clippy --workspace --all-targets $cargo_hack_flags -- \
+            -D warnings
+      - if: ${{ matrix.cc }}
+        name: Checking  nightly cross-compilation works
+        run: |
+          cargo hack build --workspace "--target=aarch64-apple-ios" $cargo_hack_flags
+          cargo hack clippy --workspace "--target=aarch64-apple-ios" $cargo_hack_flags \
+            -- -D warnings
+          cargo hack build --workspace "--target=x86_64-apple-darwin" $cargo_hack_flags
+          cargo hack clippy --workspace "--target=x86_64-apple-darwin" $cargo_hack_flags \
+            -- -D warnings
+      - name: Check  nightly doc generation succeeds
+        run: cargo doc --all-features --no-deps
+      - name: Running nightly tests
+        run: cargo hack test --workspace $cargo_hack_flags
+      - name: Install Rust 1.85
+        run: |
+          rustup toolchain install 1.85 \
+            --profile minimal \
+            -c clippy,rustfmt \
+            -t aarch64-apple-ios,x86_64-apple-darwin \
+            --no-self-update
+          rustup override set 1.85
+      - name: Check code formatting
+        run: cargo fmt --check
+      - name: Checking clippy for warnings
+        run: |
+          cargo hack build --workspace --all-targets $cargo_hack_flags
+          cargo hack clippy --workspace --all-targets $cargo_hack_flags -- \
+            -D warnings
+      - if: ${{ matrix.cc }}
+        name: Checking cross-compilation works
+        run: |
+          cargo hack build --workspace "--target=aarch64-apple-ios" $cargo_hack_flags
+          cargo hack clippy --workspace "--target=aarch64-apple-ios" $cargo_hack_flags \
+            -- -D warnings
+          cargo hack build --workspace "--target=x86_64-apple-darwin" $cargo_hack_flags
+          cargo hack clippy --workspace "--target=x86_64-apple-darwin" $cargo_hack_flags \
+            -- -D warnings
+      - name: Check doc generation succeeds
+        run: cargo doc --all-features --no-deps
+      - name: Running tests
+        run: cargo hack test --workspace $cargo_hack_flags
   web:
     name: "Web"
     runs-on: ubuntu-latest
@@ -92,7 +165,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         tc: ["1.85", "stable", "beta", "nightly"]
         include:
         - tc: stable
@@ -106,10 +179,6 @@ jobs:
             x86_64-unknown-illumos,\
             i686-unknown-freebsd,\
             x86_64-unknown-redox"
-        - os: macos-latest
-          cc: "-t \
-            aarch64-apple-ios,\
-            x86_64-apple-darwin"
         - os: ubuntu-latest
           cc: "-t \
             wasm32-wasip1,\
