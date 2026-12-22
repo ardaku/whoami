@@ -148,7 +148,22 @@ impl Target for Os {
     }
 
     fn devicename(self) -> Result<OsString> {
-        #[cfg(target_vendor = "apple")]
+        #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
+        {
+            use objc2_ui_kit::UIDevice;
+
+            let Some(mtm) = objc2::MainThreadMarker::new() else {
+                return Err(Error::new("Cannot find from non-main thread"));
+            };
+            let name = UIDevice::currentDevice(mtm).name();
+            // this should be able to convert whichever encoding is being used
+            // to UTF-8, so we shouldn't have to worry about invalid codepoints.
+            let name = name.to_string();
+
+            Ok(name.into())
+        }
+
+        #[cfg(all(target_vendor = "apple", target_os = "macos"))]
         {
             use std::ptr::null_mut;
 

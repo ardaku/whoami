@@ -25,11 +25,25 @@ include = [
 ]
 rust-version = "1.75"
 
-# Target-specific dependency for apple
-[target.'cfg(target_vendor = "apple")'.dependencies.objc2-system-configuration]
+# Target-specific dependency for apple non-macos
+[target.'cfg(all(target_vendor = "apple", not(target_os = "macos")))'.dependencies.objc2]
+version = "0.6.5"
+optional = true
+features = []
+default-features = false
+
+# Target-specific dependency for apple macos
+[target.'cfg(all(target_vendor = "apple", target_os = "macos"))'.dependencies.objc2-system-configuration]
 version = "0.3.2"
 optional = true
 features = ["SCDynamicStore", "SCDynamicStoreCopySpecific"]
+default-features = false
+
+# Target-specific dependency for apple non-macos
+[target.'cfg(all(target_vendor = "apple", not(target_os = "macos")))'.dependencies.objc2-ui-kit]
+version = "0.3.2"
+optional = true
+features = ["UIDevice"]
 default-features = false
 
 # Target-specific dependency for unix-like
@@ -69,7 +83,9 @@ force-stub = []
 std = [
     "dep:libc",
     "dep:libredox",
+    "dep:objc2",
     "dep:objc2-system-configuration",
+    "dep:objc2-ui-kit",
     "libc?/std",
     "web-sys?/std",
 ]
