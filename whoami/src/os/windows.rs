@@ -3,7 +3,7 @@ use std::{
     io::{self, ErrorKind},
     mem::{self, MaybeUninit},
     os::windows::ffi::OsStringExt,
-    prelude::rust_2021::*,
+    prelude::rust_2024::*,
     ptr,
     str::FromStr,
 };

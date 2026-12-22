@@ -1,25 +1,11 @@
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "illumos",
-    target_os = "hurd",
-))]
-use std::env;
 use std::{
-    ffi::{c_char, c_int, c_void, CStr, OsString},
+    borrow::Cow,
+    ffi::{CStr, OsString},
     fs, io, mem,
+    mem::MaybeUninit,
     os::unix::ffi::OsStringExt,
-    prelude::rust_2021::*,
-    slice,
-};
-#[cfg(target_os = "macos")]
-use std::{
-    ffi::{c_long, c_uchar, OsStr},
-    os::unix::ffi::OsStrExt,
-    ptr::null_mut,
+    prelude::rust_2024::*,
+    slice, str,
 };
 
 use crate::{
@@ -28,421 +14,125 @@ use crate::{
     Result,
 };
 
-#[cfg(any(target_os = "linux", target_os = "hurd"))]
-#[repr(C)]
-struct PassWd {
-    pw_name: *const c_void,
-    pw_passwd: *const c_void,
-    pw_uid: u32,
-    pw_gid: u32,
-    pw_gecos: *const c_void,
-    pw_dir: *const c_void,
-    pw_shell: *const c_void,
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "openbsd",
-    target_os = "netbsd"
-))]
-#[repr(C)]
-struct PassWd {
-    pw_name: *const c_void,
-    pw_passwd: *const c_void,
-    pw_uid: u32,
-    pw_gid: u32,
-    pw_change: isize,
-    pw_class: *const c_void,
-    pw_gecos: *const c_void,
-    pw_dir: *const c_void,
-    pw_shell: *const c_void,
-    pw_expire: isize,
-    pw_fields: i32,
-}
-
-#[cfg(target_os = "illumos")]
-#[repr(C)]
-struct PassWd {
-    pw_name: *const c_void,
-    pw_passwd: *const c_void,
-    pw_uid: u32,
-    pw_gid: u32,
-    pw_age: *const c_void,
-    pw_comment: *const c_void,
-    pw_gecos: *const c_void,
-    pw_dir: *const c_void,
-    pw_shell: *const c_void,
-}
-
-#[cfg(target_os = "illumos")]
-extern "system" {
-    fn getpwuid_r(
-        uid: u32,
-        pwd: *mut PassWd,
-        buf: *mut c_void,
-        buflen: c_int,
-    ) -> *mut PassWd;
-}
-
-#[cfg(any(
-    target_os = "linux",
-    target_os = "macos",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "hurd",
-))]
-unsafe extern "system" {
-    fn getpwuid_r(
-        uid: u32,
-        pwd: *mut PassWd,
-        buf: *mut c_void,
-        buflen: usize,
-        result: *mut *mut PassWd,
-    ) -> i32;
-}
-
-unsafe extern "system" {
-    fn geteuid() -> u32;
-    fn gethostname(name: *mut c_void, len: usize) -> i32;
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "CoreFoundation", kind = "framework")]
-extern "system" {
-    fn CFStringGetCString(
-        the_string: *mut c_void,
-        buffer: *mut u8,
-        buffer_size: c_long,
-        encoding: u32,
-    ) -> c_uchar;
-    fn CFStringGetLength(the_string: *mut c_void) -> c_long;
-    fn CFStringGetMaximumSizeForEncoding(
-        length: c_long,
-        encoding: u32,
-    ) -> c_long;
-    fn CFRelease(cf: *const c_void);
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "SystemConfiguration", kind = "framework")]
-extern "system" {
-    fn SCDynamicStoreCopyComputerName(
-        store: *mut c_void,
-        encoding: *mut u32,
-    ) -> *mut c_void;
-}
-
 enum Name {
     User,
     Real,
 }
 
-unsafe fn strlen(cs: *const c_void) -> usize {
+trait Terminators {
+    const CHARS: &'static [u8];
+}
+
+struct Nul;
+
+struct NulOrComma;
+
+impl Terminators for Nul {
+    const CHARS: &'static [u8] = b"\0";
+}
+
+impl Terminators for NulOrComma {
+    const CHARS: &'static [u8] = b"\0,";
+}
+
+unsafe fn errno() -> *mut libc::c_int {
     unsafe {
-        let mut len = 0;
-        let mut cs: *const u8 = cs.cast();
-        while *cs != 0 {
-            len += 1;
-            cs = cs.offset(1);
-        }
-        len
-    }
-}
-
-unsafe fn strlen_gecos(cs: *const c_void) -> usize {
-    unsafe {
-        let mut len = 0;
-        let mut cs: *const u8 = cs.cast();
-        while *cs != 0 && *cs != b',' {
-            len += 1;
-            cs = cs.offset(1);
-        }
-        len
-    }
-}
-
-fn os_from_cstring_gecos(string: *const c_void) -> Result<OsString> {
-    if string.is_null() {
-        return Err(Error::null_record());
-    }
-
-    // Get a byte slice of the c string.
-    let slice = unsafe {
-        let length = strlen_gecos(string);
-
-        if length == 0 {
-            return Err(Error::empty_record());
-        }
-
-        slice::from_raw_parts(string.cast(), length)
-    };
-
-    // Turn byte slice into Rust String.
-    Ok(OsString::from_vec(slice.to_vec()))
-}
-
-fn os_from_cstring(string: *const c_void) -> Result<OsString> {
-    if string.is_null() {
-        return Err(Error::null_record());
-    }
-
-    // Get a byte slice of the c string.
-    let slice = unsafe {
-        let length = strlen(string);
-
-        if length == 0 {
-            return Err(Error::empty_record());
-        }
-
-        slice::from_raw_parts(string.cast(), length)
-    };
-
-    // Turn byte slice into Rust String.
-    Ok(OsString::from_vec(slice.to_vec()))
-}
-
-#[cfg(target_os = "macos")]
-fn os_from_cfstring(string: *mut c_void) -> OsString {
-    if string.is_null() {
-        return "".to_string().into();
-    }
-
-    unsafe {
-        let len = CFStringGetLength(string);
-        let capacity =
-            CFStringGetMaximumSizeForEncoding(len, 134_217_984 /* UTF8 */) + 1;
-        let mut out = Vec::with_capacity(capacity as usize);
-        if CFStringGetCString(
-            string,
-            out.as_mut_ptr(),
-            capacity,
-            134_217_984, /* UTF8 */
-        ) != 0
-        {
-            out.set_len(strlen(out.as_ptr().cast())); // Remove trailing NUL byte
-            out.shrink_to_fit();
-            CFRelease(string);
-            OsString::from_vec(out)
-        } else {
-            CFRelease(string);
-            "".to_string().into()
-        }
-    }
-}
-
-// This function must allocate, because a slice or `Cow<OsStr>` would still
-// reference `passwd` which is dropped when this function returns.
-#[inline(always)]
-fn getpwuid(name: Name) -> Result<OsString> {
-    const BUF_SIZE: usize = 16_384; // size from the man page
-    let mut buffer = mem::MaybeUninit::<[u8; BUF_SIZE]>::uninit();
-    let mut passwd = mem::MaybeUninit::<PassWd>::uninit();
-
-    // Get PassWd `struct`.
-    let passwd = unsafe {
         #[cfg(any(
-            target_os = "linux",
-            target_os = "macos",
-            target_os = "dragonfly",
-            target_os = "freebsd",
+            target_os = "illumos",
             target_os = "netbsd",
             target_os = "openbsd",
-            target_os = "hurd",
         ))]
         {
-            let mut _passwd = mem::MaybeUninit::<*mut PassWd>::uninit();
-            let ret = getpwuid_r(
-                geteuid(),
-                passwd.as_mut_ptr(),
-                buffer.as_mut_ptr() as *mut c_void,
-                BUF_SIZE,
-                _passwd.as_mut_ptr(),
-            );
-
-            if ret != 0 {
-                return Err(Error::from_io(io::Error::last_os_error()));
-            }
-
-            let _passwd = _passwd.assume_init();
-
-            if _passwd.is_null() {
-                return Err(Error::null_record());
-            }
-            passwd.assume_init()
+            libc::___errno()
         }
 
-        #[cfg(target_os = "illumos")]
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
         {
-            let ret = getpwuid_r(
-                geteuid(),
-                passwd.as_mut_ptr(),
-                buffer.as_mut_ptr() as *mut c_void,
-                BUF_SIZE.try_into().unwrap_or(c_int::MAX),
-            );
-
-            if ret.is_null() {
-                return Err(Error::from_io(io::Error::last_os_error()));
-            }
-            passwd.assume_init()
+            libc::__error()
         }
+
+        #[cfg(not(any(
+            target_vendor = "apple",
+            target_os = "illumos",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
+        {
+            libc::__errno_location()
+        }
+    }
+}
+
+/// Calculate length with custom terminator and maximum length
+unsafe fn strlen<T>(mut cs: *const u8, max: usize) -> usize
+where
+    T: Terminators,
+{
+    for len in 0..max {
+        if T::CHARS.contains(unsafe { &*cs }) {
+            return len;
+        }
+
+        cs = unsafe { cs.offset(1) };
+    }
+
+    max
+}
+
+fn os_from_cstring<T>(string: *const libc::c_char) -> Result<OsString>
+where
+    T: Terminators,
+{
+    if string.is_null() {
+        return Err(Error::null_record());
+    }
+
+    // Cast `c_char` to `u8`
+    let string = string.cast();
+
+    // Get a byte slice of the c string.
+    let slice = unsafe {
+        // We don't know how big, should be more than enough (according to man
+        // pages)
+        let length = strlen::<T>(string, 16_384);
+
+        if length == 0 {
+            return Err(Error::empty_record());
+        }
+
+        slice::from_raw_parts(string, length)
+    };
+
+    // Turn byte slice into Rust String.
+    Ok(OsString::from_vec(slice.to_vec()))
+}
+
+#[inline(always)]
+fn getpwuid(name: Name) -> Result<OsString> {
+    // Get passwd `struct`.
+    let passwd = unsafe {
+        // Need to set errno to 0 before calling getpwuid in case of errors
+        *errno() = 0;
+
+        let ret = libc::getpwuid(libc::geteuid());
+
+        if ret.is_null() {
+            return Err(if *errno() == 0 {
+                Error::missing_record()
+            } else {
+                Error::from_io(io::Error::last_os_error())
+            });
+        }
+
+        ret
     };
 
     // Extract names.
     if let Name::Real = name {
-        os_from_cstring_gecos(passwd.pw_gecos)
+        os_from_cstring::<NulOrComma>(unsafe { (*passwd).pw_gecos })
     } else {
-        os_from_cstring(passwd.pw_name)
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn distro_xml(data: String) -> Result<String> {
-    let mut product_name = None;
-    let mut user_visible_version = None;
-
-    if let Some(start) = data.find("<dict>") {
-        if let Some(end) = data.find("</dict>") {
-            let mut set_product_name = false;
-            let mut set_user_visible_version = false;
-
-            for line in data[start + "<dict>".len()..end].lines() {
-                let line = line.trim();
-
-                if let Some(key) = line.strip_prefix("<key>") {
-                    match key.trim_end_matches("</key>") {
-                        "ProductName" => set_product_name = true,
-                        "ProductUserVisibleVersion" => {
-                            set_user_visible_version = true
-                        }
-                        "ProductVersion" => {
-                            if user_visible_version.is_none() {
-                                set_user_visible_version = true
-                            }
-                        }
-                        _ => {}
-                    }
-                } else if let Some(value) = line.strip_prefix("<string>") {
-                    if set_product_name {
-                        product_name =
-                            Some(value.trim_end_matches("</string>"));
-                        set_product_name = false;
-                    } else if set_user_visible_version {
-                        user_visible_version =
-                            Some(value.trim_end_matches("</string>"));
-                        set_user_visible_version = false;
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(if let Some(product_name) = product_name {
-        if let Some(user_visible_version) = user_visible_version {
-            std::format!("{product_name} {user_visible_version}")
-        } else {
-            product_name.to_string()
-        }
-    } else {
-        user_visible_version
-            .map(|v| std::format!("Mac OS (Unknown) {v}"))
-            .ok_or_else(|| Error::with_invalid_data("Parsing failed"))?
-    })
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-))]
-#[repr(C)]
-struct UtsName {
-    sysname: [c_char; 256],
-    nodename: [c_char; 256],
-    release: [c_char; 256],
-    version: [c_char; 256],
-    machine: [c_char; 256],
-}
-
-#[cfg(target_os = "illumos")]
-#[repr(C)]
-struct UtsName {
-    sysname: [c_char; 257],
-    nodename: [c_char; 257],
-    release: [c_char; 257],
-    version: [c_char; 257],
-    machine: [c_char; 257],
-}
-
-#[cfg(target_os = "dragonfly")]
-#[repr(C)]
-struct UtsName {
-    sysname: [c_char; 32],
-    nodename: [c_char; 32],
-    release: [c_char; 32],
-    version: [c_char; 32],
-    machine: [c_char; 32],
-}
-
-#[cfg(any(target_os = "linux", target_os = "android",))]
-#[repr(C)]
-struct UtsName {
-    sysname: [c_char; 65],
-    nodename: [c_char; 65],
-    release: [c_char; 65],
-    version: [c_char; 65],
-    machine: [c_char; 65],
-    domainname: [c_char; 65],
-}
-
-#[cfg(target_os = "hurd")]
-#[repr(C)]
-struct UtsName {
-    sysname: [c_char; 1024],
-    nodename: [c_char; 1024],
-    release: [c_char; 1024],
-    version: [c_char; 1024],
-    machine: [c_char; 1024],
-}
-
-// Buffer initialization
-impl Default for UtsName {
-    fn default() -> Self {
-        unsafe { mem::zeroed() }
-    }
-}
-
-#[inline(always)]
-unsafe fn uname(buf: *mut UtsName) -> c_int {
-    unsafe {
-        unsafe extern "C" {
-            #[cfg(any(
-                target_os = "linux",
-                target_os = "macos",
-                target_os = "dragonfly",
-                target_os = "netbsd",
-                target_os = "openbsd",
-                target_os = "illumos",
-                target_os = "hurd",
-            ))]
-            fn uname(buf: *mut UtsName) -> c_int;
-
-            #[cfg(target_os = "freebsd")]
-            fn __xuname(nmln: c_int, buf: *mut c_void) -> c_int;
-        }
-
-        // Polyfill `uname()` for FreeBSD
-        #[inline(always)]
-        #[cfg(target_os = "freebsd")]
-        unsafe extern "C" fn uname(buf: *mut UtsName) -> c_int {
-            __xuname(256, buf.cast())
-        }
-
-        uname(buf)
+        os_from_cstring::<Nul>(unsafe { (*passwd).pw_name })
     }
 }
 
@@ -460,17 +150,41 @@ impl Target for Os {
     }
 
     fn devicename(self) -> Result<OsString> {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
         {
-            let out = os_from_cfstring(unsafe {
-                SCDynamicStoreCopyComputerName(null_mut(), null_mut())
-            });
+            use objc2_ui_kit::UIDevice;
 
-            if out.as_bytes().is_empty() {
+            let Some(mtm) = objc2::MainThreadMarker::new() else {
+                return Err(Error::new("Cannot find from non-main thread"));
+            };
+            let name = UIDevice::currentDevice(mtm).name();
+            // this should be able to convert whichever encoding is being used
+            // to UTF-8, so we shouldn't have to worry about invalid codepoints.
+            let name = name.to_string();
+
+            Ok(name.into())
+        }
+
+        #[cfg(all(target_vendor = "apple", target_os = "macos"))]
+        {
+            use std::ptr::null_mut;
+
+            use objc2_system_configuration::SCDynamicStore;
+
+            let Some(name) =
+                (unsafe { SCDynamicStore::computer_name(None, null_mut()) })
+            else {
+                return Err(Error::missing_record());
+            };
+            // this should be able to convert whichever encoding is being used
+            // to UTF-8, so we shouldn't have to worry about invalid codepoints.
+            let name = name.to_string();
+
+            if name.is_empty() {
                 return Err(Error::empty_record());
             }
 
-            Ok(out)
+            Ok(name.into())
         }
 
         #[cfg(target_os = "illumos")]
@@ -550,24 +264,94 @@ impl Target for Os {
     }
 
     fn hostname(self) -> Result<String> {
-        // Maximum hostname length = 255, plus a NULL byte.
-        let mut string = Vec::<u8>::with_capacity(256);
+        // Maximum hostname length = 255, plus a optional / potential NULL byte.
+        //
+        // The byte at index 255 is irrelevant to whoami; Max out at the length
+        // of 255 (index 254) if no null is found.
+        let mut string = MaybeUninit::<[u8; 256]>::uninit();
 
-        unsafe {
-            if gethostname(string.as_mut_ptr().cast(), 255) == -1 {
+        // Read the hostname and get a slice into the initialized part of the
+        // string.
+        let string = unsafe {
+            if libc::gethostname(string.as_mut_ptr().cast(), 255) == -1 {
                 return Err(Error::from_io(io::Error::last_os_error()));
             }
 
-            string.set_len(strlen(string.as_ptr().cast()));
+            slice::from_raw_parts(
+                string.as_ptr().cast::<u8>(),
+                strlen::<Nul>(string.as_ptr().cast(), 255),
+            )
         };
 
-        String::from_utf8(string)
-            .map_err(|_| Error::with_invalid_data("Hostname not valid UTF-8"))
+        // Only allocate once its known the hostname is valid, to the specific
+        // known length
+        Ok(str::from_utf8(string)
+            .map_err(|_| Error::with_invalid_data("Hostname not valid UTF-8"))?
+            .to_owned())
     }
 
     fn distro(self) -> Result<String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         {
+            fn distro_xml(data: String) -> Result<String> {
+                let mut product_name = None;
+                let mut user_visible_version = None;
+
+                if let Some(start) = data.find("<dict>") {
+                    if let Some(end) = data.find("</dict>") {
+                        let mut set_product_name = false;
+                        let mut set_user_visible_version = false;
+
+                        for line in data[start + "<dict>".len()..end].lines() {
+                            let line = line.trim();
+
+                            if let Some(key) = line.strip_prefix("<key>") {
+                                match key.trim_end_matches("</key>") {
+                                    "ProductName" => set_product_name = true,
+                                    "ProductUserVisibleVersion" => {
+                                        set_user_visible_version = true
+                                    }
+                                    "ProductVersion"
+                                        if user_visible_version.is_none() =>
+                                    {
+                                        set_user_visible_version = true
+                                    }
+                                    _ => {}
+                                }
+                            } else if let Some(value) =
+                                line.strip_prefix("<string>")
+                            {
+                                if set_product_name {
+                                    product_name = Some(
+                                        value.trim_end_matches("</string>"),
+                                    );
+                                    set_product_name = false;
+                                } else if set_user_visible_version {
+                                    user_visible_version = Some(
+                                        value.trim_end_matches("</string>"),
+                                    );
+                                    set_user_visible_version = false;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Ok(if let Some(product_name) = product_name {
+                    if let Some(user_visible_version) = user_visible_version {
+                        std::format!("{product_name} {user_visible_version}")
+                    } else {
+                        product_name.to_string()
+                    }
+                } else {
+                    user_visible_version
+                        .map(|v| std::format!("Mac OS (Unknown) {v}"))
+                        .ok_or_else(|| {
+                            Error::with_invalid_data("Parsing failed")
+                        })?
+                })
+            }
+
             if let Ok(data) = fs::read_to_string(
                 "/System/Library/CoreServices/ServerVersion.plist",
             ) {
@@ -581,15 +365,7 @@ impl Target for Os {
             }
         }
 
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "dragonfly",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "illumos",
-            target_os = "hurd",
-        ))]
+        #[cfg(not(target_vendor = "apple"))]
         {
             let program =
                 fs::read("/etc/os-release").map_err(Error::from_io)?;
@@ -625,49 +401,38 @@ impl Target for Os {
     }
 
     fn desktop_env(self) -> Option<DesktopEnvironment> {
-        #[cfg(target_os = "macos")]
-        let env = OsStr::new("Aqua");
+        #[cfg(target_vendor = "apple")]
+        let env: Cow<'static, str> = "Aqua".into();
 
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "dragonfly",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "illumos",
-            target_os = "hurd",
-        ))]
-        let env = env::var_os("XDG_SESSION_DESKTOP")
-            .or_else(|| env::var_os("DESKTOP_SESSION"))
-            .or_else(|| env::var_os("XDG_CURRENT_DESKTOP"))?;
+        #[cfg(not(target_vendor = "apple"))]
+        let env: Cow<'static, str> = std::env::var_os("XDG_SESSION_DESKTOP")
+            .or_else(|| std::env::var_os("DESKTOP_SESSION"))
+            .or_else(|| std::env::var_os("XDG_CURRENT_DESKTOP"))?
+            .into_string()
+            .map(Cow::from)
+            .unwrap_or_else(|e| e.to_string_lossy().into_owned().into());
 
-        // convert `OsStr` to `Cow`
-        let env = env.to_string_lossy();
+        Some('env: {
+            for (value, desktop_env) in [
+                ("AQUA", DesktopEnvironment::Aqua),
+                ("GNOME", DesktopEnvironment::Gnome),
+                ("LXDE", DesktopEnvironment::Lxde),
+                ("OPENBOX", DesktopEnvironment::Openbox),
+                ("MATE", DesktopEnvironment::Mate),
+                ("I3", DesktopEnvironment::I3),
+                ("UBUNTU", DesktopEnvironment::Ubuntu),
+                ("PLASMA5", DesktopEnvironment::Plasma),
+                ("XFCE", DesktopEnvironment::Xfce),
+                ("NIRI", DesktopEnvironment::Niri),
+                ("HYPRLAND", DesktopEnvironment::Hyprland),
+                ("COSMIC", DesktopEnvironment::Cosmic),
+            ] {
+                if env.eq_ignore_ascii_case(value) {
+                    break 'env desktop_env;
+                }
+            }
 
-        Some(if env.eq_ignore_ascii_case("AQUA") {
-            DesktopEnvironment::Aqua
-        } else if env.eq_ignore_ascii_case("GNOME") {
-            DesktopEnvironment::Gnome
-        } else if env.eq_ignore_ascii_case("LXDE") {
-            DesktopEnvironment::Lxde
-        } else if env.eq_ignore_ascii_case("OPENBOX") {
-            DesktopEnvironment::Openbox
-        } else if env.eq_ignore_ascii_case("I3") {
-            DesktopEnvironment::I3
-        } else if env.eq_ignore_ascii_case("UBUNTU") {
-            DesktopEnvironment::Ubuntu
-        } else if env.eq_ignore_ascii_case("PLASMA5") {
-            DesktopEnvironment::Plasma
-        } else if env.eq_ignore_ascii_case("XFCE") {
-            DesktopEnvironment::Xfce
-        } else if env.eq_ignore_ascii_case("NIRI") {
-            DesktopEnvironment::Niri
-        } else if env.eq_ignore_ascii_case("HYPRLAND") {
-            DesktopEnvironment::Hyprland
-        } else if env.eq_ignore_ascii_case("COSMIC") {
-            DesktopEnvironment::Cosmic
-        } else {
-            DesktopEnvironment::Unknown(env.to_string())
+            DesktopEnvironment::Unknown(env.into_owned())
         })
     }
 
@@ -678,7 +443,7 @@ impl Target for Os {
             Platform::Linux
         }
 
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         {
             Platform::Mac
         }
@@ -706,9 +471,9 @@ impl Target for Os {
 
     #[inline(always)]
     fn arch(self) -> Result<CpuArchitecture> {
-        let mut buf = UtsName::default();
+        let mut buf: libc::utsname = unsafe { mem::zeroed() };
 
-        if unsafe { uname(&mut buf) } == -1 {
+        if unsafe { libc::uname(&mut buf) } == -1 {
             return Err(Error::from_io(io::Error::last_os_error()));
         }
 

@@ -1,7 +1,7 @@
 // We don't need unsafe, yay!
 #![forbid(unsafe_code)]
 
-use std::{borrow::Cow, fs, io, prelude::rust_2021::*};
+use std::{borrow::Cow, fs, io, prelude::rust_2024::*};
 
 use libredox::{call, error};
 
