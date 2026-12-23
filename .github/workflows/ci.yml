@@ -121,7 +121,7 @@ jobs:
       - if: ${{ matrix.cc }}
         uses: mbround18/setup-osxcross@v3
         with:
-          osx-version: "26.5"
+          osx-version: "26.1"
       - uses: actions/cache@v5
         with:
           path: |
