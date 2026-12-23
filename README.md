@@ -58,7 +58,7 @@ bumps and future plans:
 
  - WhoAmI 2.3: Rust 1.95 MSRV (bump to get `cfg_select! {}` to make FFI code
    prettier)
- - WhoAmI 2.2: Rust 1.85 MSRV (bump to get the 2024 edition, pull in nix, etc.)
+ - WhoAmI 2.2: Rust 1.85 MSRV (bump to get the 2024 edition, etc.)
  - WhoAmI 2.1: Rust 1.75 MSRV (bump for new lang features, faster CI, pull in
    libc, etc., maintained until the end of 2027)
  - WhoAmI 2.0: Rust 1.65 MSRV (promised MSRV, maintained until the end of 2027)

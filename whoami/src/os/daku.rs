@@ -3,9 +3,9 @@
 use alloc::string::{String, ToString};
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Language, LanguagePreferences,
     OsString, Platform, Result,
+    os::{Os, Target},
 };
 
 impl Target for Os {

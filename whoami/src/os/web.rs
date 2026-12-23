@@ -10,9 +10,9 @@ use core::str::FromStr;
 use web_sys::window;
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Error, Language, LanguagePreferences,
     OsString, Platform, Result,
+    os::{Os, Target},
 };
 
 // Get the user agent
@@ -37,7 +37,8 @@ fn browser_info() -> String {
         .get(start + 1..)
         .unwrap_or("Unknown Browser")
         .replace('/', " ");
-    let string = if let Some(s) = string.rfind("Safari") {
+
+    if let Some(s) = string.rfind("Safari") {
         if let Some(s) = orig_string.rfind("Chrome") {
             if let Some(e) = orig_string.get(s..).unwrap_or_default().find(' ')
             {
@@ -61,9 +62,7 @@ fn browser_info() -> String {
         string.replace("OPR ", "Opera ")
     } else {
         string
-    };
-
-    string
+    }
 }
 
 impl Target for Os {

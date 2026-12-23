@@ -1,7 +1,7 @@
 [package]
 name = "whoami"
-version = "2.1.3"
-edition = "2021"
+version = "2.2.0"
+edition = "2024"
 license = "Apache-2.0 OR BSL-1.0 OR MIT"
 documentation = "https://docs.rs/whoami"
 homepage = "https://github.com/ardaku/whoami/releases"
@@ -23,7 +23,7 @@ include = [
     "../README.md",
     "/src/*",
 ]
-rust-version = "1.75"
+rust-version = "1.85"
 
 # Target-specific dependency for apple non-macos
 [target.'cfg(all(target_vendor = "apple", not(target_os = "macos")))'.dependencies.objc2]
@@ -48,14 +48,14 @@ default-features = false
 
 # Target-specific dependency for unix-like
 [target.'cfg(all(any(target_vendor = "apple", target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "illumos", target_os = "hurd"), not(target_arch = "wasm32")))'.dependencies.libc]
-version = "0.2.191"
+version = "0.2.192"
 optional = true
 features = []
 default-features = false
 
 # Target-specific dependency for redox
 [target.'cfg(all(target_os = "redox", not(target_arch = "wasm32")))'.dependencies.libredox]
-version = "0.2.2"
+version = "0.2.3"
 optional = true
 features = ["call"]
 default-features = false
@@ -69,7 +69,7 @@ default-features = false
 
 # Target-specific dependency for web browser
 [target.'cfg(all(target_arch = "wasm32", not(target_os = "wasi"), not(daku)))'.dependencies.web-sys]
-version = "0.3.94"
+version = "0.3.107"
 optional = true
 features = ["Navigator", "Document", "Window", "Location"]
 default-features = false

@@ -4,14 +4,14 @@ use std::{
     fs, io, mem,
     mem::MaybeUninit,
     os::unix::ffi::OsStringExt,
-    prelude::rust_2021::*,
+    prelude::rust_2024::*,
     slice, str,
 };
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Error, LanguagePreferences, Platform,
     Result,
+    os::{Os, Target},
 };
 
 enum Name {
@@ -36,29 +36,31 @@ impl Terminators for NulOrComma {
 }
 
 unsafe fn errno() -> *mut libc::c_int {
-    #[cfg(any(
-        target_os = "illumos",
-        target_os = "netbsd",
-        target_os = "openbsd",
-    ))]
-    {
-        libc::___errno()
-    }
+    unsafe {
+        #[cfg(any(
+            target_os = "illumos",
+            target_os = "netbsd",
+            target_os = "openbsd",
+        ))]
+        {
+            libc::___errno()
+        }
 
-    #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
-    {
-        libc::__error()
-    }
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+        {
+            libc::__error()
+        }
 
-    #[cfg(not(any(
-        target_vendor = "apple",
-        target_os = "illumos",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    )))]
-    {
-        libc::__errno_location()
+        #[cfg(not(any(
+            target_vendor = "apple",
+            target_os = "illumos",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
+        {
+            libc::__errno_location()
+        }
     }
 }
 
@@ -68,11 +70,11 @@ where
     T: Terminators,
 {
     for len in 0..max {
-        if T::CHARS.contains(&*cs) {
+        if T::CHARS.contains(unsafe { &*cs }) {
             return len;
         }
 
-        cs = cs.offset(1);
+        cs = unsafe { cs.offset(1) };
     }
 
     max

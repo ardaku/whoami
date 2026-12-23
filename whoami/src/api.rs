@@ -1,10 +1,9 @@
 use alloc::string::String;
 
 use crate::{
-    conversions,
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, LanguagePreferences, OsString,
-    Platform, Result,
+    Platform, Result, conversions,
+    os::{Os, Target},
 };
 
 macro_rules! report_message {

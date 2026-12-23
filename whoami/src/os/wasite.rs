@@ -8,9 +8,9 @@ use alloc::{
 use core::str::FromStr;
 
 use crate::{
-    os::{Os, Target},
     CpuArchitecture, DesktopEnvironment, Language, LanguagePreferences,
     OsString, Platform, Result,
+    os::{Os, Target},
 };
 
 impl Target for Os {
