@@ -151,9 +151,10 @@ jobs:
         run: |
           for target in $(echo ${{ matrix.cc }} | sed 's/-t //g' | sed 's/,/ /g')
           do
-            cargo hack build --workspace "--target=$target" $cargo_hack_flags
+            cargo hack build --workspace "--target=$target" $cargo_hack_flags \
+              --exclude xtask
             cargo hack clippy --workspace "--target=$target" $cargo_hack_flags \
-              -- -D warnings
+              --exclude xtask -- -D warnings
           done
       - name: Check doc generation succeeds
         run: cargo doc --all-features --no-deps
