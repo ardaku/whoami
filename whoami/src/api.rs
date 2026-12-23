@@ -123,6 +123,11 @@ pub fn hostname() -> Result<String> {
 /// Get the device name (also known as "Pretty Name").
 ///
 /// Often used to identify device for bluetooth pairing.
+///
+/// # Platform-Specific Limitations
+///
+/// On Apple platforms that are not MacOS, this function will error if not
+/// called on the main thread.
 #[inline(always)]
 pub fn devicename() -> Result<String> {
     devicename_os().and_then(conversions::string_from_os)
@@ -131,6 +136,11 @@ pub fn devicename() -> Result<String> {
 /// Get the device name (also known as "Pretty Name").
 ///
 /// Often used to identify device for bluetooth pairing.
+///
+/// # Platform-Specific Limitations
+///
+/// On Apple platforms that are not MacOS, this function will error if not
+/// called on the main thread.
 #[inline(always)]
 pub fn devicename_os() -> Result<OsString> {
     Target::devicename(Os)
